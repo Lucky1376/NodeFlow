@@ -2,8 +2,10 @@
 .gradle
 .kotlin/
 /.idea/
+*.apk
 *.jks
 *.keystore
+*.keystore.dpapi
 .DS_Store
 /build
 /captures
