@@ -23,16 +23,19 @@ class BadgeTest {
         ui.onNodeWithText("Создать бейдж").performClick()
         ui.onNode(hasSetTextAction()).performTextInput("Дом")
         ui.onNodeWithContentDescription("Мятный").performClick()
-        ui.onAllNodesWithText("Создать бейдж").onLast().performClick()
+        ui.onAllNodesWithText("Создать бейдж").onLast().performScrollTo().assertIsEnabled().performClick()
         await("Конфигов · 0")
         val badge = store.read().badges.single()
         assertEquals(1, badge.color)
         ui.onNodeWithContentDescription("Действия · Дом").performClick()
         ui.onNodeWithText("Изменить").performClick()
         ui.onNode(hasSetTextAction()).performTextReplacement("Семья")
-        ui.onNodeWithText("Сохранить").performClick()
-        ui.waitUntil(5_000) { store.read().badges.single().name == "Семья" }
-        assertEquals(badge.id, store.read().badges.single().id)
+        ui.onNode(hasSetTextAction()).assertTextContains("Семья")
+        ui.onNodeWithText("Сохранить").performScrollTo().assertIsEnabled().performClick()
+        ui.waitUntil(8_000) {
+            ui.onAllNodesWithContentDescription("Действия · Семья").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(badge.copy(name = "Семья"), store.read().badges.single())
         val file = File(ui.activity.noBackupFilesDir, "library.v1")
         assertFalse(file.readBytes().decodeToString().contains("Семья"))
         ui.activityRule.scenario.recreate()
@@ -42,7 +45,8 @@ class BadgeTest {
         ui.onNodeWithContentDescription("Действия · Семья").performClick()
         ui.onNodeWithText("Удалить").performClick()
         ui.onNodeWithText("Удалить").performClick()
-        ui.waitUntil(5_000) { store.read().badges.isEmpty() }
+        await("Создать бейдж")
+        assertTrue(store.read().badges.isEmpty())
         ui.onNodeWithText("Создать бейдж").assertIsDisplayed()
     }
 }
