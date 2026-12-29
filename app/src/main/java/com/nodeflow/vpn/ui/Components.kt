@@ -20,7 +20,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,12 +34,27 @@ internal val Protocol.icon get() = when (this) {
     Protocol.MT -> Icons.AutoMirrored.Rounded.Send
 }
 
-internal val hues = listOf("Сиреневый", "Мятный", "Персиковый", "Голубой", "Розовый", "Жёлтый")
-private val light = listOf(0xFFE9DDFE, 0xFFC5F3DC, 0xFFFFDDC5, 0xFFCEE7FF, 0xFFFFD9E7, 0xFFFFEDAA)
-private val dark = listOf(0xFF503B70, 0xFF18513F, 0xFF693D21, 0xFF1E486E, 0xFF71344F, 0xFF5C4B13)
+internal val hues = listOf(
+    "Сиреневый", "Мятный", "Персиковый", "Голубой", "Розовый", "Жёлтый",
+    "Красный", "Апельсиновый", "Лаймовый", "Изумрудный", "Бирюзовый", "Лазурный",
+    "Индиго", "Фиолетовый", "Фуксия", "Какао", "Серо-синий", "Графитовый",
+)
+private val light = listOf(
+    0xFFE9DDFE, 0xFFC5F3DC, 0xFFFFDDC5, 0xFFCEE7FF, 0xFFFFD9E7, 0xFFFFEDAA,
+    0xFFFFDAD6, 0xFFFFDF9B, 0xFFD8F796, 0xFFB4F1B5, 0xFFA3F3EB, 0xFFB0ECFF,
+    0xFFDDE1FF, 0xFFF0DBFF, 0xFFFFD4F5, 0xFFF5DBC9, 0xFFD6E5EF, 0xFFE5E2E6,
+)
+private val dark = listOf(
+    0xFF503B70, 0xFF18513F, 0xFF693D21, 0xFF1E486E, 0xFF71344F, 0xFF5C4B13,
+    0xFF842622, 0xFF784008, 0xFF364F00, 0xFF095326, 0xFF00504B, 0xFF004D61,
+    0xFF333F85, 0xFF622D83, 0xFF7C226C, 0xFF5F4130, 0xFF374A56, 0xFF464548,
+)
+
+internal fun onColor(color: Color) = if (color.luminance() > .179f) Color.Black else Color.White
 
 @Composable
 internal fun tint(index: Int): Pair<Color, Color> {
+    if (index.customColor()) return Color(index) to onColor(Color(index))
     val night = MaterialTheme.colorScheme.surface.luminance() < 0.4f
     val pale = Color(light[index])
     val deep = Color(dark[index])
@@ -88,7 +102,7 @@ internal fun TagList(badges: List<Badge>) {
 
 @Composable
 internal fun TagChoice(badge: Badge, checked: Boolean, toggle: () -> Unit) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalFeedback.current
     val (bg, fg) = tint(badge.color)
     FilterChip(
         selected = checked,
@@ -108,7 +122,7 @@ internal fun TagChoice(badge: Badge, checked: Boolean, toggle: () -> Unit) {
 
 @Composable
 internal fun Connected(options: List<String>, current: Int, onChoice: (Int) -> Unit) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalFeedback.current
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { index, text ->
@@ -138,14 +152,14 @@ internal class Action(val label: String, val icon: ImageVector, val run: () -> U
 internal fun Actions(name: String, vararg actions: Action) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, shapes = IconButtonDefaults.shapes()) {
+        IconButton(onClick = tap { open = true }, shapes = IconButtonDefaults.shapes()) {
             Icon(Icons.Rounded.MoreVert, "Действия · $name")
         }
         DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1), containerColor = MenuDefaults.groupVibrantContainerColor) {
                 actions.forEachIndexed { index, action ->
                     DropdownMenuItem(
-                        onClick = { open = false; action.run() },
+                        onClick = tap { open = false; action.run() },
                         shape = MenuDefaults.itemShape(index, actions.size).shape,
                         colors = MenuDefaults.itemVibrantColors(),
                         leadingIcon = { Icon(action.icon, null) },
@@ -165,7 +179,7 @@ internal fun BadgeFilters(badges: List<Badge>, active: String?, onSelect: (Strin
     Row(Modifier.fillMaxWidth()) {
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
-                selected = active == null, onClick = { onSelect(null) }, label = { Text("Все") }, shape = CircleShape,
+                selected = active == null, onClick = tap(HapticFeedbackType.SegmentTick) { onSelect(null) }, label = { Text("Все") }, shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primary,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -178,7 +192,7 @@ internal fun BadgeFilters(badges: List<Badge>, active: String?, onSelect: (Strin
         if (badges.size > favorites.size) {
             var open by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { open = true }, shapes = IconButtonDefaults.shapes()) {
+                IconButton(onClick = tap { open = true }, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.Rounded.FilterList, "Все бейджи")
                 }
                 DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
@@ -187,7 +201,7 @@ internal fun BadgeFilters(badges: List<Badge>, active: String?, onSelect: (Strin
                             DropdownMenuItem(
                                 text = { Pill(badge) },
                                 shape = MenuDefaults.itemShape(index, badges.size).shape,
-                                onClick = { open = false; onSelect(if (badge == selected) null else badge.id) },
+                                onClick = tap(HapticFeedbackType.SegmentTick) { open = false; onSelect(if (badge == selected) null else badge.id) },
                                 trailingContent = if (badge == selected) {{ Icon(Icons.Rounded.Check, null) }} else null,
                             )
                         }
@@ -201,7 +215,7 @@ internal fun BadgeFilters(badges: List<Badge>, active: String?, onSelect: (Strin
 @Composable
 internal fun Primary(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
-        onClick = onClick,
+        onClick = tap(action = onClick),
         enabled = enabled,
         shapes = ButtonDefaults.shapes(),
         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
@@ -259,7 +273,7 @@ internal fun Empty(
         Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
             lineHeight = 23.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onClick, shapes = ButtonDefaults.shapes(), modifier = Modifier.heightIn(min = 52.dp)) {
+        Button(onClick = tap(action = onClick), shapes = ButtonDefaults.shapes(), modifier = Modifier.heightIn(min = 52.dp)) {
             Icon(if (icon == Icons.Rounded.SearchOff) Icons.Rounded.Close else Icons.Rounded.Add, null)
             Spacer(Modifier.width(8.dp))
             Text(button)

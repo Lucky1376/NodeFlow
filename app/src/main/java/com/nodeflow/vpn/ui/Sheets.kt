@@ -4,10 +4,8 @@ package com.nodeflow.vpn.ui
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,12 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -35,7 +29,13 @@ import com.nodeflow.vpn.data.Badge
 @Composable
 internal fun Sheets(vm: NodeFlowModel, data: Library) {
     val sheet = vm.sheet ?: return
-    val dismiss = { if (vm.busy == null) vm.sheet = null }
+    val dismiss = {
+        if (vm.busy == null) {
+            if (sheet == Sheet.Backups) vm.cancelPreview()
+            vm.hostKey = null
+            vm.sheet = null
+        }
+    }
     when (sheet) {
         is Sheet.Revoke -> data.profiles.find { it.id == sheet.id }?.let {
             Confirm("Отозвать доступ?", "«${it.name}» перестанет работать. Другие конфиги останутся на ноде.", "Отозвать", dismiss) {
@@ -55,7 +55,8 @@ internal fun Sheets(vm: NodeFlowModel, data: Library) {
                 if (used) null else "Забыть", dismiss) { vm.forget(node) }
         }
         else -> {
-            val secure = sheet is Sheet.Connect || sheet is Sheet.Detail
+            val secure = sheet is Sheet.Connect || sheet is Sheet.Detail || sheet is Sheet.Qr ||
+                sheet is Sheet.Access || sheet == Sheet.Backups
             ModalBottomSheet(
                 onDismissRequest = dismiss,
                 sheetState = rememberBottomSheetState(
@@ -77,7 +78,14 @@ internal fun Sheets(vm: NodeFlowModel, data: Library) {
                             is Sheet.Tag -> BadgeEditor(data.badges.find { it.id == sheet.id }, vm)
                             is Sheet.Editor -> ProfileEditor(sheet, vm, data)
                             is Sheet.Server -> data.nodes.find { it.id == sheet.id }?.let { NodeSettings(it, vm) }
-                            is Sheet.Connect -> ConnectSheet(sheet.update?.let(data::node), vm, data)
+                            is Sheet.Connect -> ConnectSheet(sheet.update?.let(data::node), sheet.move?.let(data::node), vm, data)
+                            is Sheet.Dashboard -> Dashboard(data.node(sheet.id), data, vm)
+                            is Sheet.Service -> ServiceSheet(data.node(sheet.id), sheet.protocol, data, vm)
+                            is Sheet.Access -> AccessSheet(data.node(sheet.id), vm)
+                            Sheet.Backups -> BackupSheet(vm, data)
+                            is Sheet.Qr -> data.profiles.find { it.id == sheet.id }?.let {
+                                QrSheet(it, data.node(it.nodeId), vm)
+                            }
                             is Sheet.Detail -> data.profiles.find { it.id == sheet.id }?.let {
                                 ProfileDetail(it, data, vm)
                             }
@@ -91,17 +99,17 @@ internal fun Sheets(vm: NodeFlowModel, data: Library) {
 }
 
 @Composable
-private fun Confirm(title: String, detail: String, action: String?, dismiss: () -> Unit, confirm: () -> Unit) {
+internal fun Confirm(title: String, detail: String, action: String?, dismiss: () -> Unit, confirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(title) },
         text = { Text(detail) },
         confirmButton = {
-            if (action == null) TextButton(onClick = dismiss) { Text("Понятно") }
-            else Button(onClick = confirm, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            if (action == null) TextButton(onClick = tap(action = dismiss)) { Text("Понятно") }
+            else Button(onClick = tap(action = confirm), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shapes = ButtonDefaults.shapes()) { Text(action) }
         },
-        dismissButton = { if (action != null) TextButton(onClick = dismiss) { Text("Отмена") } },
+        dismissButton = { if (action != null) TextButton(onClick = tap(action = dismiss)) { Text("Отмена") } },
     )
 }
 
@@ -126,35 +134,53 @@ private fun BadgeEditor(badge: Badge?, vm: NodeFlowModel) {
         val used = vm.data?.badges.orEmpty().map { it.color }
         mutableIntStateOf(badge?.color ?: hues.indices.firstOrNull { it !in used } ?: (used.size % hues.size))
     }
-    val haptics = LocalHapticFeedback.current
+    var custom by remember { mutableStateOf(false) }
+    var hex by remember { mutableStateOf("") }
+    val palette = vm.data?.palette.orEmpty()
+    val preview = name.trim().ifEmpty { "Семья" }
+    val shade = tint(color).first
     Headline(if (badge == null) "Новый бейдж" else "Изменить бейдж")
     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).padding(18.dp), contentAlignment = Alignment.Center) {
-            AnimatedContent(color, transitionSpec = { (scaleIn() + fadeIn()).togetherWith(scaleOut() + fadeOut()) }) {
-                Pill(Badge(name.trim().ifEmpty { "Семья" }, it, id = "preview"))
+        Box(Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(16.dp), contentAlignment = Alignment.Center) {
+            if (custom) Pill(Badge(preview, color, id = "preview"))
+            else AnimatedContent(color, transitionSpec = { (scaleIn() + fadeIn()).togetherWith(scaleOut() + fadeOut()) }) {
+                Pill(Badge(preview, it, id = "preview"))
             }
         }
     }
     NameField(name, "Название", 40) { name = it }
-    Title("Цвет")
-    FlowRow(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth().selectableGroup()) {
-        hues.forEachIndexed { index, label ->
-            val (bg, fg) = tint(index)
-            val chosen = color == index
-            val fraction by animateFloatAsState(if (chosen) .25f else .5f, MaterialTheme.motionScheme.fastSpatialSpec())
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = label }
-                    .selectable(chosen, role = Role.RadioButton) {
-                        color = index
-                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    }.padding(4.dp).background(bg, RoundedCornerShape((fraction * 40).coerceIn(0f, 20f).dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (chosen) Icon(Icons.Rounded.Check, null, tint = fg)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Title(if (custom) "Свой цвет" else "Цвет", Modifier.weight(1f))
+        FilledTonalButton(onClick = tap {
+            if (!custom) {
+                color = shade.toArgb()
+                hex = color.hex()
             }
+            custom = !custom
+        }, shapes = ButtonDefaults.shapes()) {
+            Icon(if (custom) Icons.Rounded.Palette else Icons.Rounded.Colorize, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (custom) "Палитра" else "Свой цвет")
         }
     }
-    Primary(if (badge == null) "Создать бейдж" else "Сохранить", Icons.Rounded.Check, name.isNotBlank()) {
+    if (custom) {
+        ColorMixer(color, hex) { next, value -> color = next; hex = value }
+        val saved = color in palette
+        OutlinedButton(onClick = tap { vm.preset(color, !saved) }, enabled = hex.length == 6 && vm.busy == null,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shapes = ButtonDefaults.shapes()) {
+            Icon(if (saved) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, null)
+            Spacer(Modifier.width(8.dp))
+            Text(if (saved) "Убрать из заготовок" else "Сохранить как заготовку")
+        }
+    } else {
+        ColorGrid(hues.indices.toList(), color) { color = it }
+        if (palette.isNotEmpty()) {
+            Title("Мои цвета")
+            ColorGrid(palette, color) { color = it }
+        }
+    }
+    Primary(if (badge == null) "Создать бейдж" else "Сохранить", Icons.Rounded.Check,
+        name.isNotBlank() && (!custom || hex.length == 6)) {
         vm.saveBadge(badge?.id, name, color)
     }
 }
@@ -164,10 +190,11 @@ private fun ProfileEditor(sheet: Sheet.Editor, vm: NodeFlowModel, data: Library)
     val profile = data.profiles.find { it.id == sheet.id }
     var title by remember { mutableStateOf(profile?.name.orEmpty()) }
     var tags by remember { mutableStateOf(profile?.badges ?: setOfNotNull(vm.filter)) }
-    var protocol by remember { mutableStateOf(profile?.protocol ?: Protocol.WG) }
+    var protocol by remember { mutableStateOf(profile?.protocol ?: sheet.protocol) }
     var nodeId by remember { mutableStateOf(profile?.nodeId ?: sheet.node ?: data.nodes.first().id) }
+    var login by remember(nodeId, protocol) { mutableStateOf("") }
     val node = data.node(nodeId)
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalFeedback.current
     Headline(if (profile == null) "Новый конфиг" else "Имя и бейджи")
     NameField(title, "Название конфига") { title = it }
     if (profile == null) {
@@ -175,7 +202,7 @@ private fun ProfileEditor(sheet: Sheet.Editor, vm: NodeFlowModel, data: Library)
             Title("Нода")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 data.nodes.forEach {
-                    FilterChip(selected = it.id == nodeId, onClick = { nodeId = it.id }, label = { Text(it.name) },
+                    FilterChip(selected = it.id == nodeId, onClick = tap(HapticFeedbackType.SegmentTick) { nodeId = it.id }, label = { Text(it.name) },
                         shape = CircleShape, leadingIcon = { Icon(Icons.Rounded.Dns, null, Modifier.size(18.dp)) })
                 }
             }
@@ -207,6 +234,16 @@ private fun ProfileEditor(sheet: Sheet.Editor, vm: NodeFlowModel, data: Library)
                 }
             }
         }
+        if (!protocol.vpn) {
+            val suggested = remember(nodeId, protocol, data) { data.nextLogin(nodeId, protocol) }
+            OutlinedTextField(
+                value = login, onValueChange = { login = it.take(64) },
+                label = { Text(if (protocol == Protocol.MT) "Имя в MTProxy" else "Логин SOCKS5") },
+                placeholder = { Text(suggested) }, singleLine = true,
+                supportingText = { Text("Если оставить пустым, будет $suggested") },
+                shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+            )
+        }
         val revisions = vm.statuses[nodeId]?.health?.revisions
         if (revisions != null && revisions[protocol.service] != node.revision(protocol)) {
             Caption(if (revisions[protocol.service] == null) "Для выдачи конфигов обновите ядро"
@@ -221,7 +258,7 @@ private fun ProfileEditor(sheet: Sheet.Editor, vm: NodeFlowModel, data: Library)
         }
     }
     Primary(if (profile == null) "Создать конфиг" else "Сохранить", Icons.Rounded.Check, title.isNotBlank()) {
-        vm.saveProfile(profile?.id, nodeId, protocol, title, tags)
+        vm.saveProfile(profile?.id, nodeId, protocol, title, tags, login)
     }
 }
 
@@ -232,28 +269,10 @@ private fun NodeSettings(node: Node, vm: NodeFlowModel) {
     Headline("Настройки ноды")
     NameField(name, "Название") { name = it }
     Caption("${node.host}:${node.apiPort}")
-    status?.health?.let { health ->
-        Title("Ядро · ${health.version}")
-        if (health.revisions.isEmpty()) Caption("Старая версия. Обновите ядро, чтобы управлять конфигами.")
-        if (status.services == null) Caption("Метрики временно недоступны")
-        Protocol.entries.forEach { protocol ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(protocol.title, Modifier.weight(1f))
-                val running = status.services?.get(protocol.service)?.status == "running"
-                val failed = protocol.service in health.degraded
-                Caption("${node.port(protocol)} · " + when {
-                    failed -> "Ошибка"
-                    status.services == null -> "Нет данных"
-                    running -> "Работает"
-                    else -> "Отключён"
-                }, error = failed)
-            }
-        }
-    }
+    status?.health?.let { Caption("Ядро · ${it.version}") }
     status?.error?.let { Caption(it, error = true) }
-    Caption("SHA-256 · TLS")
-    Text(node.fingerprint.chunked(8).joinToString(" "), style = MaterialTheme.typography.bodySmall)
-    FilledTonalButton(onClick = { vm.connect(node) }, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
+    NodeActions(node, vm)
+    FilledTonalButton(onClick = tap { vm.connect(node) }, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
         Icon(Icons.Rounded.SystemUpdateAlt, null)
         Spacer(Modifier.width(8.dp))
         Text("Обновить ядро")

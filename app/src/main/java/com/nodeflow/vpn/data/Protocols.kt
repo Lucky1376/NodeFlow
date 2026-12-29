@@ -5,7 +5,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
-private const val MT_DOMAIN = "www.google.com"
 private val headers = listOf("5-100", "101-200", "201-300", "301-400")
 private const val padding = "0-64"
 
@@ -39,11 +38,14 @@ fun Node.payload(protocol: Protocol, group: List<Profile>) = buildJsonObject {
     } else {
         val socks = protocol == Protocol.SOCKS
         put("port", if (socks) 1080 else 443)
-        if (!socks) put("tls_domain", MT_DOMAIN)
+        if (!socks) {
+            put("tls_domain", tlsDomain)
+            if (adTag.isNotEmpty()) put("ad_tag", adTag)
+        }
         putJsonArray("users") {
             group.forEach { profile ->
                 add(buildJsonObject {
-                    put(if (socks) "username" else "id", profile.id)
+                    put(if (socks) "username" else "id", profile.identity)
                     put(if (socks) "password" else "secret", profile.secret)
                 })
             }
@@ -75,7 +77,13 @@ fun Profile.export(node: Node) = buildString {
     appendLine("PersistentKeepalive = 25")
 }
 
-fun Profile.telegram(node: Node): String {
+fun Profile.mtSecret(node: Node): String {
     require(node.id == nodeId && protocol == Protocol.MT && pending == null)
-    return "tg://proxy?server=${node.endpoint}&port=${node.mtPort}&secret=ee$secret${MT_DOMAIN.toByteArray().toHexString()}"
+    return "ee$secret${node.tlsDomain.toByteArray().toHexString()}"
 }
+
+fun Profile.telegram(node: Node) = "tg://proxy?server=${node.endpoint}&port=${node.mtPort}&secret=${mtSecret(node)}"
+
+fun Profile.qrText(node: Node) = if (protocol == Protocol.MT) {
+    telegram(node).replaceFirst("tg://", "https://t.me/")
+} else export(node)

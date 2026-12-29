@@ -12,8 +12,10 @@ material3 = "1.5.0-beta02"
 json = "1.11.0"
 bcprov = "1.87"
 jsch = "2.28.10"
+zxing = "3.5.4"
 
 [libraries]
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 androidx-compose-icons = { module = "androidx.compose.material:material-icons-extended" }
 kotlinx-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "json" }
 bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bcprov" }

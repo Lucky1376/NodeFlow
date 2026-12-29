@@ -20,6 +20,8 @@ class LibraryTest {
     private val tag = library.badges.single().id
 
     @Test fun connectionLineIsStrictAndUsesExternalPorts() {
+        listOf("10.2.3.4", "172.16.0.1", "172.31.0.1", "192.168.1.3", "server.local").forEach { assertTrue(localHost(it)) }
+        listOf("10.2.3.net", "172.32.0.1", "203.0.113.7", "vpn.example.org", "").forEach { assertFalse(localHost(it)) }
         assertEquals(9021, node.apiPort)
         assertEquals("vpn.example.com", node.endpoint)
         assertEquals("203.0.113.7", parseNode(line.substringBeforeLast('|'), "", token).endpoint)
@@ -100,7 +102,7 @@ class LibraryTest {
         val payload = node.payload(Protocol.SOCKS, listOf(socks))
         assertEquals("1080", payload["port"].toString())
         assertEquals(1024, node.socksPort)
-        assertTrue(payload.toString().contains(socks.id) && payload.toString().contains(socks.secret))
+        assertTrue(payload.toString().contains(socks.identity) && payload.toString().contains(socks.secret))
         assertThrows(IllegalArgumentException::class.java) { node.payload(Protocol.SOCKS, listOf(mt)) }
     }
 }

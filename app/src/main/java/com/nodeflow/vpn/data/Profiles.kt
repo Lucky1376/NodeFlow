@@ -7,7 +7,7 @@ import java.security.SecureRandom
 import java.util.Base64
 
 private val random = SecureRandom()
-private fun randomBytes(size: Int) = ByteArray(size).also(random::nextBytes)
+internal fun randomBytes(size: Int) = ByteArray(size).also(random::nextBytes)
 fun newToken() = randomBytes(32).toHexString()
 fun ByteArray.sha256() = MessageDigest.getInstance("SHA-256").digest(this)
 private fun ByteArray.base64() = Base64.getEncoder().encodeToString(this)
@@ -30,6 +30,23 @@ enum class Change { ADD, REVOKE }
 @Serializable
 data class Badge(val name: String, val color: Int, val id: String = randomBytes(12).toHexString())
 
+// Keep the original palette indices stable. Custom colors are opaque ARGB values.
+internal const val PALETTE_SIZE = 18
+fun Int.customColor() = this ushr 24 == 255
+fun Int.badgeColor() = this in 0 until PALETTE_SIZE || customColor()
+
+enum class AppTheme { SYSTEM, LIGHT, DARK }
+
+@Serializable
+data class Preferences(
+    val theme: AppTheme = AppTheme.SYSTEM,
+    val dynamic: Boolean = true,
+    val haptics: Boolean = true,
+)
+
+@Serializable
+data class MtChange(val domain: String, val adTag: String)
+
 @Serializable
 data class Node(
     val name: String,
@@ -47,6 +64,9 @@ data class Node(
     val awgKey: String = privateKey(),
     val headerKey: String = randomBytes(32).base64(),
     val revisions: Map<String, String> = emptyMap(),
+    val tlsDomain: String = "www.google.com",
+    val adTag: String = "",
+    val pendingMt: MtChange? = null,
 ) {
     val endpoint get() = domain ?: host
     val id get() = fingerprint
@@ -60,6 +80,9 @@ data class Node(
     }
 
     fun serverKey(protocol: Protocol) = if (protocol == Protocol.WG) wgKey else awgKey
+
+    fun connectionLine() = "nodeflow://$host|$apiPort|$wgPort|$awgPort|$socksPort|$mtPort|$fingerprint" +
+        domain?.let { "|$it" }.orEmpty()
 }
 
 @Serializable
@@ -72,9 +95,10 @@ data class Profile(
     val id: String = "nf" + randomBytes(12).toHexString(),
     val secret: String = if (protocol.vpn) privateKey() else randomBytes(16).toHexString(),
     val pending: Change? = Change.ADD,
+    val login: String? = null,
 ) {
     val address get() = "${protocol.subnet}.$slot/32"
-    val identity get() = if (protocol.vpn) publicKey(secret) else id
+    val identity get() = if (protocol.vpn) publicKey(secret) else login ?: id
     val filename get() = "nf-${id.takeLast(10)}.conf"
 }
 
@@ -84,12 +108,21 @@ data class Library(
     val profiles: List<Profile> = emptyList(),
     val badges: List<Badge> = emptyList(),
     val enrollmentToken: String? = null,
+    val palette: List<Int> = emptyList(),
+    val preferences: Preferences = Preferences(),
 ) {
     fun node(id: String) = nodes.first { it.id == id }
 
+    fun edit(node: Node) = copy(nodes = nodes.map { if (node.id == it.id) node else it })
+
+    fun preset(color: Int, add: Boolean): Library {
+        require(color.customColor())
+        return copy(palette = if (add) (palette + color).distinct() else palette - color)
+    }
+
     fun saveBadge(id: String?, name: String, color: Int): Library {
         val label = name.trim()
-        require(label.length in 1..40 && color in 0..5)
+        require(label.length in 1..40 && color.badgeColor())
         require(badges.none { it.id != id && it.name.equals(label, ignoreCase = true) }) {
             "Такой бейдж уже есть"
         }
@@ -108,7 +141,13 @@ data class Library(
 
     fun edit(profile: Profile) = copy(profiles = profiles.map { if (it.id == profile.id) profile else it })
 
-    fun create(nodeId: String, protocol: Protocol, name: String, tags: Set<String>): Profile {
+    fun nextLogin(nodeId: String, protocol: Protocol): String {
+        val used = group(nodeId, protocol).map { it.identity.lowercase() }.toSet()
+        val prefix = if (protocol == Protocol.SOCKS) "socks" else "mt"
+        return (1..used.size + 1).firstNotNullOf { n -> "$prefix$n".takeUnless { it in used } }
+    }
+
+    fun create(nodeId: String, protocol: Protocol, name: String, tags: Set<String>, login: String = ""): Profile {
         require(nodes.any { it.id == nodeId } && name.trim().length in 1..80)
         require(tags.all { id -> badges.any { it.id == id } })
         val others = group(nodeId, protocol)
@@ -117,7 +156,11 @@ data class Library(
             (2..254).firstOrNull { n -> others.none { it.slot == n } }
                 ?: throw IllegalArgumentException("Для этого протокола закончились адреса")
         } else 0
-        return Profile(name.trim(), nodeId, protocol, tags, slot)
+        val user = if (protocol.vpn) null else login.trim().ifEmpty { nextLogin(nodeId, protocol) }.also { user ->
+            require(loginPattern.matches(user)) { "Для логина подойдут латинские буквы, цифры, точка, дефис и подчёркивание" }
+            require(others.none { it.identity.equals(user, true) }) { "Этот логин уже используется на ноде" }
+        }
+        return Profile(name.trim(), nodeId, protocol, tags, slot, login = user)
     }
 
     fun confirmed(profile: Profile, revision: String): Library {
@@ -136,7 +179,26 @@ data class Library(
     }
 }
 
+internal val loginPattern = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+fun validAdTag(value: String) = value.isEmpty() || value.matches(Regex("[0-9a-fA-F]{32}"))
 private val hostLabel = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+fun validDomain(value: String) = validHost(value) && '.' in value &&
+    value.substringAfterLast('.').matches(Regex("[a-zA-Z]{2,63}"))
+
+fun localHost(host: String): Boolean {
+    if (!validHost(host)) return false
+    if ('.' !in host || host.endsWith(".local", true)) return true
+    val parts = host.split('.')
+    if (parts.size != 4 || parts.any { it.toIntOrNull() == null }) return false
+    return when (parts[0]) {
+        "10" -> true
+        "172" -> parts[1].toInt() in 16..31
+        "192" -> parts[1] == "168"
+        "169" -> parts[1] == "254"
+        else -> false
+    }
+}
+
 fun validHost(host: String): Boolean {
     if (host.length !in 1..253) return false
     val parts = host.split('.')

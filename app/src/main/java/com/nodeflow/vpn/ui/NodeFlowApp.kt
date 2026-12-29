@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +23,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -31,9 +31,10 @@ import androidx.compose.ui.unit.sp
 import com.nodeflow.vpn.NodeFlowModel
 import com.nodeflow.vpn.Sheet
 import com.nodeflow.vpn.data.*
+import com.nodeflow.vpn.data.deploy.updateAvailable
 
-private val pages = listOf("Конфиги", "Ноды", "Бейджи")
-private val icons = listOf(Icons.Rounded.Layers, Icons.Rounded.Dns, Icons.Rounded.Sell)
+private val pages = listOf("Конфиги", "Ноды", "Бейджи", "Настройки")
+private val icons = listOf(Icons.Rounded.Layers, Icons.Rounded.Dns, Icons.Rounded.Sell, Icons.Rounded.Settings)
 
 @Composable
 fun NodeFlowApp(vm: NodeFlowModel) {
@@ -45,7 +46,7 @@ fun NodeFlowApp(vm: NodeFlowModel) {
                 if (failure == null) LoadingIndicator()
                 else Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(failure, textAlign = TextAlign.Center)
-                    TextButton(onClick = { vm.load() }) { Text("Повторить") }
+                    TextButton(onClick = tap { vm.load() }) { Text("Повторить") }
                 }
             }
         }
@@ -54,13 +55,14 @@ fun NodeFlowApp(vm: NodeFlowModel) {
 
     val tab = vm.tab
     val snacks = remember { SnackbarHostState() }
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalFeedback.current
     val colors = MaterialTheme.colorScheme
-    val lists = List(3) { key(it) { rememberLazyListState() } }
+    val lists = List(pages.size) { key(it) { rememberLazyListState() } }
     val hasContent = when (tab) {
         0 -> data.profiles.isNotEmpty()
         1 -> data.nodes.isNotEmpty()
-        else -> data.badges.isNotEmpty()
+        2 -> data.badges.isNotEmpty()
+        else -> false
     }
     val extended by remember(tab) {
         derivedStateOf { !lists[tab].canScrollForward && !lists[tab].canScrollBackward }
@@ -68,6 +70,7 @@ fun NodeFlowApp(vm: NodeFlowModel) {
     val notice = vm.notice
     LaunchedEffect(notice) {
         if (notice != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             snacks.showSnackbar(notice)
             vm.notice = null
         }
@@ -103,11 +106,11 @@ fun NodeFlowApp(vm: NodeFlowModel) {
                         when (tab) {
                             0 -> vm.sheet = Sheet.Editor()
                             1 -> vm.connect()
-                            else -> vm.sheet = Sheet.Tag()
+                            2 -> vm.sheet = Sheet.Tag()
                         }
                     },
-                    icon = { Icon(Icons.Rounded.Add, listOf("Новый конфиг", "Добавить ноду", "Новый бейдж")[tab]) },
-                    text = { Text(listOf("Конфиг", "Нода", "Бейдж")[tab]) },
+                    icon = { Icon(Icons.Rounded.Add, listOf("Новый конфиг", "Добавить ноду", "Новый бейдж").getOrNull(tab)) },
+                    text = { Text(listOf("Конфиг", "Нода", "Бейдж").getOrNull(tab).orEmpty()) },
                 )
             }
         },
@@ -134,12 +137,13 @@ fun NodeFlowApp(vm: NodeFlowModel) {
         }
     }
     vm.error?.let { text ->
+        LaunchedEffect(text) { haptics.performHapticFeedback(HapticFeedbackType.Reject) }
         AlertDialog(
             onDismissRequest = { vm.error = null },
             icon = { Icon(Icons.Rounded.ErrorOutline, null) },
             title = { Text("Не получилось") },
             text = { Text(text) },
-            confirmButton = { TextButton(onClick = { vm.error = null }) { Text("Понятно") } },
+            confirmButton = { TextButton(onClick = tap { vm.error = null }) { Text("Понятно") } },
         )
     }
 }
@@ -160,7 +164,8 @@ private fun Page(page: Int, data: Library, vm: NodeFlowModel, state: LazyListSta
     val count = when (page) {
         0 -> shown.size
         1 -> data.nodes.size
-        else -> data.badges.size
+        2 -> data.badges.size
+        else -> 0
     }
     val checking = data.nodes.any { vm.statuses[it.id]?.let { s -> s.health == null && s.error == null } == true }
     BackHandler(configs && (vm.searching || active != null) && vm.sheet == null) {
@@ -183,12 +188,17 @@ private fun Page(page: Int, data: Library, vm: NodeFlowModel, state: LazyListSta
                     }
                 }
                 if (configs && data.profiles.isNotEmpty()) {
-                    IconButton(onClick = { if (vm.searching) vm.endSearch() else vm.searching = true }, shapes = IconButtonDefaults.shapes()) {
+                    IconButton(onClick = tap { if (vm.searching) vm.endSearch() else vm.searching = true }, shapes = IconButtonDefaults.shapes()) {
                         Icon(if (vm.searching) Icons.Rounded.SearchOff else Icons.Rounded.Search, "Поиск")
                     }
                 }
-                if (page < 2 && data.nodes.isNotEmpty()) {
-                    FilledTonalIconButton(enabled = !checking, onClick = { vm.refresh() }, shapes = IconButtonDefaults.shapes()) {
+                if (page == 1) {
+                    IconButton(onClick = tap { vm.sheet = Sheet.Backups }, shapes = IconButtonDefaults.shapes()) {
+                        Icon(Icons.Rounded.Backup, "Резервная копия")
+                    }
+                }
+                if (page != 3 && data.nodes.isNotEmpty()) {
+                    FilledTonalIconButton(enabled = !checking, onClick = tap { vm.refresh() }, shapes = IconButtonDefaults.shapes()) {
                         if (checking) LoadingIndicator(Modifier.size(24.dp)) else Icon(Icons.Rounded.Refresh, "Обновить статус")
                     }
                 }
@@ -204,7 +214,7 @@ private fun Page(page: Int, data: Library, vm: NodeFlowModel, state: LazyListSta
                     placeholder = { Text("Имя, нода или протокол") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     trailingIcon = {
-                        IconButton(onClick = vm::endSearch) { Icon(Icons.Rounded.Close, "Сбросить поиск") }
+                        IconButton(onClick = tap(action = vm::endSearch)) { Icon(Icons.Rounded.Close, "Сбросить поиск") }
                     },
                 )
             }
@@ -235,6 +245,9 @@ private fun Page(page: Int, data: Library, vm: NodeFlowModel, state: LazyListSta
                 }
             }
             1 -> {
+                if (data.nodes.any { localHost(it.host) && vm.statuses[it.id]?.error != null }) {
+                    item("lan") { LocalNetworkAccess(vm) }
+                }
                 if (data.nodes.isEmpty()) item {
                     Empty(Icons.Rounded.Dns, "Ваши серверы", "Установите ядро через SSH или вставьте строку подключения.", "Добавить ноду") {
                         vm.connect()
@@ -242,21 +255,31 @@ private fun Page(page: Int, data: Library, vm: NodeFlowModel, state: LazyListSta
                 }
                 items(data.nodes, key = { it.id }) { node -> ServerCard(node, data, vm, Modifier.animateItem()) }
             }
+            3 -> item("preferences") { Settings(data, vm) }
             2 -> {
                 if (data.badges.isEmpty()) item {
                     Empty(Icons.Rounded.Sell, "Бейджи для конфигов", "Создайте «Семью» или «Работу». Один бейдж можно добавить на несколько карточек.", "Создать бейдж") {
                         vm.sheet = Sheet.Tag()
                     }
-                } else item { Caption("Нажмите на бейдж, чтобы увидеть его конфиги.") }
+                } else item { Caption("Трафик всех конфигов бейджа. Нажмите, чтобы открыть их.") }
                 items(data.badges, key = { it.id }) { badge ->
-                    Card(onClick = { vm.endSearch(); vm.filter = badge.id; vm.tab = 0 },
+                    val profiles = remember(data, badge) { data.profiles.filter { badge.id in it.badges } }
+                    val stats = profiles.mapNotNull { profile ->
+                        val status = vm.statuses[profile.nodeId]
+                        remember(status, profile) { status?.traffic(profile) }
+                    }.totals()
+                    Card(onClick = tap { vm.endSearch(); vm.filter = badge.id; vm.tab = 0 },
                         modifier = Modifier.animateItem().fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
                         colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer)) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Pill(badge)
-                                Caption("Конфигов · ${data.profiles.count { badge.id in it.badges }}")
+                                Caption("Конфигов · ${profiles.size}" + if (stats.count == 0) "" else
+                                    "   •   ${Formatter.formatShortFileSize(LocalContext.current, stats.total)}")
+                                if (stats.count > 0) TrafficRow(stats, mtOnly = profiles.all { it.protocol == Protocol.MT },
+                                    includeMt = profiles.any { it.protocol == Protocol.MT })
+                                if (stats.count < profiles.size) Caption("Есть данные по ${stats.count} из ${profiles.size}")
                             }
                             Actions(badge.name,
                                 Action("Изменить", Icons.Rounded.Edit) { vm.sheet = Sheet.Tag(badge.id) },
@@ -278,7 +301,7 @@ private fun ProfileCard(profile: Profile, data: Library, vm: NodeFlowModel, modi
     val error = profile.pending != null || status?.error != null ||
         status?.health?.degraded?.contains(profile.protocol.service) == true
     val colors = MaterialTheme.colorScheme
-    Card(onClick = { vm.sheet = Sheet.Detail(profile.id) }, modifier = modifier.fillMaxWidth(),
+    Card(onClick = tap { vm.sheet = Sheet.Detail(profile.id) }, modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
         shape = MaterialTheme.shapes.extraLarge) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -297,21 +320,16 @@ private fun ProfileCard(profile: Profile, data: Library, vm: NodeFlowModel, modi
                 )
             }
             TagList(data.badges.filter { it.id in profile.badges })
-            if (error || (stats != null && (stats.is_online || stats.total > 0))) Row(verticalAlignment = Alignment.CenterVertically) {
-                if (error) Caption(when (profile.pending) {
+            when {
+                error -> Caption(when (profile.pending) {
                     Change.ADD -> "Создание не подтверждено"
                     Change.REVOKE -> "Отзыв не подтверждён"
                     else -> if (status?.error != null) "Нода недоступна" else "Ошибка сервиса"
                 }, error = true)
-                else if (stats != null) {
-                    Icon(Icons.Rounded.DataUsage, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
-                    Spacer(Modifier.width(6.dp))
-                    Caption(Formatter.formatShortFileSize(LocalContext.current, stats.total))
-                    if (stats.is_online) {
-                        Spacer(Modifier.weight(1f))
-                        Text("В сети", color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
+                profile.protocol.service in status?.health?.paused.orEmpty() -> Caption("Сервис выключен")
+                stats != null -> TrafficRow(listOf(stats).totals(), stats.is_online, profile.protocol == Protocol.MT)
+                status?.health == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                else -> Caption("Трафик пока недоступен")
             }
         }
     }
@@ -321,7 +339,7 @@ private fun ProfileCard(profile: Profile, data: Library, vm: NodeFlowModel, modi
 private fun ServerCard(node: Node, data: Library, vm: NodeFlowModel, modifier: Modifier) {
     val status = vm.statuses[node.id]
     val health = status?.health
-    Card(onClick = { vm.sheet = Sheet.Server(node.id) }, modifier = modifier.fillMaxWidth(),
+    Card(onClick = tap { vm.sheet = Sheet.Dashboard(node.id) }, modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         shape = MaterialTheme.shapes.extraLarge) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -334,8 +352,11 @@ private fun ServerCard(node: Node, data: Library, vm: NodeFlowModel, modifier: M
                 }
                 Actions(node.name,
                     Action("Новый конфиг", Icons.Rounded.Add) { vm.sheet = Sheet.Editor(node = node.id) },
+                    Action("Сводка и сервисы", Icons.Rounded.Insights) { vm.sheet = Sheet.Dashboard(node.id) },
                     Action("Настройки", Icons.Rounded.Tune) { vm.sheet = Sheet.Server(node.id) },
+                    Action("Токен API", Icons.Rounded.Key) { vm.sheet = Sheet.Access(node.id) },
                     Action("Обновить ядро", Icons.Rounded.SystemUpdateAlt) { vm.connect(node) },
+                    Action("Перенести ноду", Icons.AutoMirrored.Rounded.DriveFileMove) { vm.connect(move = node) },
                     Action("Забыть ноду", Icons.Rounded.DeleteOutline) { vm.sheet = Sheet.Forget(node.id) },
                 )
             }
@@ -348,6 +369,18 @@ private fun ServerCard(node: Node, data: Library, vm: NodeFlowModel, modifier: M
                     Spacer(Modifier.width(7.dp))
                     Caption("На связи", Modifier.weight(1f))
                     Caption("Конфигов · ${data.profiles.count { it.nodeId == node.id }}")
+                }
+            }
+            if (health != null) {
+                val count = status.services?.size
+                Caption("Ядро ${health.version}" + if (count != null) "   •   Сервисы $count из 4" else "")
+                if (health.updateAvailable) {
+                    FilledTonalButton(onClick = tap { vm.connect(node) }, shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.SystemUpdateAlt, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Доступно обновление")
+                    }
                 }
             }
         }
